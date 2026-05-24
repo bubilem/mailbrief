@@ -1,0 +1,31 @@
+{
+  "general": {
+    "days_back": 14,
+    "snippet_chars": 500,
+    "body_chars_to_api": 300,
+    "max_emails_per_account": 100
+  },
+  "accounts": [
+    {
+      "name": "Gmail",
+      "host": "imap.gmail.com",
+      "port": 993,
+      "user": "vas@gmail.com",
+      "enabled": true,
+      "keyring_key": "mailbrief_gmail"
+    },
+    {
+      "name": "Seznam",
+      "host": "imap.seznam.cz",
+      "port": 993,
+      "user": "vas@seznam.cz",
+      "enabled": true,
+      "keyring_key": "mailbrief_seznam"
+    }
+  ],
+  "api": {
+    "model": "claude-sonnet-4-6",
+    "max_tokens": 8000,
+    "keyring_key": "mailbrief_anthropic"
+  }
+}
