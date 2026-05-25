@@ -105,6 +105,8 @@
   .checkbox-label input[type=checkbox] { accent-color: var(--accent); }
   .checkbox-label:has(input:checked) { border-color: var(--accent); color: var(--accent); }
 
+  td.account { padding-left: 10px; }
+
   select {
     background: var(--bg3);
     color: var(--text);
@@ -391,7 +393,10 @@
   <span id="last-updated"></span>
   <div class="spacer"></div>
   <span id="error-badge" onclick="showErrors()">&#9888; Chyby</span>
-  <button id="refresh-btn" class="primary" onclick="loadEmails()">&#8635; Obnovit</button>
+  <!-- auto_analyze=true: single button; auto_analyze=false: two buttons -->
+  <button id="btn-refresh-auto" class="primary" onclick="loadEmails()" style="display:none">&#8635; Obnovit</button>
+  <button id="btn-fetch" class="primary" onclick="loadEmails()" style="display:none">&#8635; Načíst</button>
+  <button id="btn-analyze" onclick="runAnalysis()" style="display:none">&#9889; Analyzovat</button>
   <button onclick="openSettings()">&#9881; Nastavení</button>
 </div>
 
@@ -496,6 +501,10 @@
         <label>Max emailů / účet</label>
         <input type="number" id="cfg-max-emails" min="10" max="500">
       </div>
+      <div class="field-row">
+        <label>AI analýza automaticky</label>
+        <input type="checkbox" id="cfg-auto-analyze">
+      </div>
     </div>
 
     <div class="settings-section">
@@ -549,46 +558,132 @@ const CAT_LABELS = {
 };
 
 // ---- Init ----
-window.addEventListener('pywebviewready', () => { loadEmails(); });
+window.addEventListener('pywebviewready', async () => {
+  await initButtons();
+  loadEmails();
+});
 // Fallback pro dev bez pywebview
 window.addEventListener('load', () => {
   if (!window.pywebview) {
+    updateButtons(true);
     setTimeout(() => loadMockData(), 300);
   }
 });
 
+// ---- Button visibility ----
+async function initButtons() {
+  if (window.pywebview) {
+    const cfg = await window.pywebview.api.get_config();
+    const autoAnalyze = (cfg.general || {}).auto_analyze !== false;
+    updateButtons(autoAnalyze);
+  }
+}
+
+function updateButtons(autoAnalyze) {
+  document.getElementById('btn-refresh-auto').style.display = autoAnalyze ? '' : 'none';
+  document.getElementById('btn-fetch').style.display = autoAnalyze ? 'none' : '';
+  document.getElementById('btn-analyze').style.display = autoAnalyze ? 'none' : '';
+}
+
+function setLoadingButtons(loading) {
+  ['btn-refresh-auto', 'btn-fetch', 'btn-analyze'].forEach(id => {
+    document.getElementById(id).disabled = loading;
+  });
+}
+
+// ---- Polling helpers ----
+let _pollInterval = null;
+
+function startPolling(onDone) {
+  if (_pollInterval) clearInterval(_pollInterval);
+  _pollInterval = setInterval(async () => {
+    try {
+      const status = await window.pywebview.api.get_status();
+      if (status.progress) updateLoadingMsg(status.progress);
+      if (status.done) {
+        clearInterval(_pollInterval);
+        _pollInterval = null;
+        onDone(status.result);
+      }
+    } catch(e) {
+      clearInterval(_pollInterval);
+      _pollInterval = null;
+      onDone({ emails: [], summary: '', errors: [String(e)], analyzed: false });
+    }
+  }, 600);
+}
+
 // ---- Email loading ----
 async function loadEmails() {
-  showLoading('Načítám emaily z IMAP...');
-  document.getElementById('refresh-btn').disabled = true;
-  try {
-    let result;
-    if (window.pywebview) {
-      result = await window.pywebview.api.fetch_emails();
-    } else {
-      result = getMockData();
+  showLoading('Načítám emaily z IMAP…');
+  setLoadingButtons(true);
+  if (window.pywebview) {
+    const r = await window.pywebview.api.start_fetch();
+    if (r.error) {
+      document.getElementById('summary-text').textContent = r.error;
+      hideLoading(); setLoadingButtons(false); return;
     }
-    allEmails = result.emails || [];
-    currentErrors = result.errors || [];
-    document.getElementById('summary-text').textContent = result.summary || 'Žádný souhrn.';
-    const now = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
-    document.getElementById('last-updated').textContent = `Aktualizováno: ${now}`;
-    updateAccountFilters();
-    applyFilters();
-    updateErrorBadge();
-  } catch(e) {
-    document.getElementById('summary-text').textContent = 'Chyba načítání: ' + e;
-  } finally {
-    hideLoading();
-    document.getElementById('refresh-btn').disabled = false;
+    startPolling(result => {
+      applyFetchResult(result);
+      hideLoading(); setLoadingButtons(false);
+    });
+  } else {
+    applyFetchResult(getMockData());
+    hideLoading(); setLoadingButtons(false);
   }
+}
+
+// ---- AI analysis (manual) ----
+async function runAnalysis() {
+  if (!allEmails.length) {
+    document.getElementById('summary-text').textContent = 'Nejprve načtěte emaily.';
+    return;
+  }
+  showLoading('Analyzuji pomocí AI…');
+  setLoadingButtons(true);
+  if (window.pywebview) {
+    const r = await window.pywebview.api.start_analyze(allEmails);
+    if (r.error) {
+      document.getElementById('summary-text').textContent = r.error;
+      hideLoading(); setLoadingButtons(false); return;
+    }
+    startPolling(result => {
+      applyAnalyzeResult(result);
+      hideLoading(); setLoadingButtons(false);
+    });
+  } else {
+    applyAnalyzeResult(getMockData());
+    hideLoading(); setLoadingButtons(false);
+  }
+}
+
+function applyFetchResult(result) {
+  allEmails = result.emails || [];
+  currentErrors = result.errors || [];
+  const analyzed = result.analyzed !== false;
+  document.getElementById('summary-text').textContent =
+    analyzed ? (result.summary || 'Žádný souhrn.') : 'Emaily načteny. Spusťte AI analýzu.';
+  const now = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+  document.getElementById('last-updated').textContent = `Aktualizováno: ${now}`;
+  updateAccountFilters();
+  applyFilters();
+  updateErrorBadge();
+}
+
+function applyAnalyzeResult(result) {
+  allEmails = result.emails || allEmails;
+  currentErrors = [...currentErrors, ...(result.errors || [])];
+  document.getElementById('summary-text').textContent = result.summary || 'Žádný souhrn.';
+  applyFilters();
+  updateErrorBadge();
 }
 
 // ---- Account filter checkboxes ----
 function updateAccountFilters() {
+  const colorOf = {};
+  allEmails.forEach(e => { if (e.color) colorOf[e.account] = e.color; });
   const accounts = [...new Set(allEmails.map(e => e.account))];
   const container = document.getElementById('account-filters');
-  // Preserve existing checked state
   const checked = {};
   container.querySelectorAll('input[type=checkbox]').forEach(cb => {
     checked[cb.value] = cb.checked;
@@ -596,9 +691,12 @@ function updateAccountFilters() {
   container.innerHTML = '';
   accounts.forEach(acc => {
     const isChecked = acc in checked ? checked[acc] : true;
+    const color = colorOf[acc] || '#888888';
     const label = document.createElement('label');
     label.className = 'checkbox-label';
-    label.innerHTML = `<input type="checkbox" value="${acc}" ${isChecked ? 'checked' : ''} onchange="applyFilters()"> ${acc}`;
+    label.style.background = hexToRgba(color, 0.18);
+    label.style.borderColor = hexToRgba(color, 0.55);
+    label.innerHTML = `<input type="checkbox" value="${acc}" ${isChecked ? 'checked' : ''} onchange="applyFilters()"> ${esc(acc)}`;
     container.appendChild(label);
   });
 }
@@ -692,11 +790,11 @@ function renderTable(emails) {
     tr.onclick = () => toggleExpand(em.id);
     tr.innerHTML = `
       <td class="imp"><span class="dot dot-${em.importance}" title="${em.importance}"></span></td>
-      <td class="account" title="${em.account}">${esc(em.account)}</td>
+      <td class="account" title="${em.account}" style="background:${hexToRgba(em.color||'#888888',0.18)}">${esc(em.account)}</td>
       <td class="from" title="${em.from}">${esc(shortFrom(em.from))}</td>
       <td class="subject" title="${em.subject}">${esc(em.subject || '(bez předmětu)')}</td>
       <td class="date">${formatDate(em.date)}</td>
-      <td class="cat"><span class="cat-badge">${CAT_LABELS[em.category] || em.category}</span></td>
+      <td class="cat"><span class="cat-badge">${CAT_LABELS[em.category] || em.category || '—'}</span></td>
       <td class="action">${em.action_needed
         ? '<span class="action-yes">&#10003; Ano</span>'
         : '<span class="action-no">—</span>'}</td>
@@ -768,6 +866,7 @@ function populateSettingsForm(cfg) {
   document.getElementById('cfg-body-fetch').value = g.body_chars_fetch ?? 500;
   document.getElementById('cfg-body-api').value = g.body_chars_to_api ?? 300;
   document.getElementById('cfg-max-emails').value = g.max_emails_per_account ?? 100;
+  document.getElementById('cfg-auto-analyze').checked = g.auto_analyze !== false;
   document.getElementById('cfg-api-model').value = (cfg.api || {}).model || '';
   renderAccountCards(cfg.accounts || []);
 }
@@ -790,6 +889,8 @@ function renderAccountCards(accounts) {
       </div>
       <div class="field-row"><label>Název</label>
         <input type="text" value="${esc(acc.name||'')}" oninput="updateAccount(${idx},'name',this.value)"></div>
+      <div class="field-row"><label>Barva</label>
+        <input type="color" value="${acc.color||'#888888'}" oninput="updateAccount(${idx},'color',this.value)"></div>
       <div class="field-row"><label>Host (IMAP)</label>
         <input type="text" value="${esc(acc.host||'')}" oninput="updateAccount(${idx},'host',this.value)"></div>
       <div class="field-row"><label>Port</label>
@@ -827,7 +928,8 @@ function addAccount() {
     port: 993,
     user: 'user@example.com',
     enabled: true,
-    keyring_key: 'ewdgt_new_' + Date.now()
+    keyring_key: 'ewdgt_new_' + Date.now(),
+    color: '#888888'
   };
   configData.accounts.push(newAcc);
   renderAccountCards(configData.accounts);
@@ -876,7 +978,9 @@ async function saveSettings() {
   g.body_chars_fetch = parseInt(document.getElementById('cfg-body-fetch').value) || 500;
   g.body_chars_to_api = parseInt(document.getElementById('cfg-body-api').value) || 300;
   g.max_emails_per_account = parseInt(document.getElementById('cfg-max-emails').value) || 100;
+  g.auto_analyze = document.getElementById('cfg-auto-analyze').checked;
   configData.general = g;
+  updateButtons(g.auto_analyze);
   if (!configData.api) configData.api = {};
   configData.api.model = document.getElementById('cfg-api-model').value;
 
@@ -903,8 +1007,17 @@ function showLoading(msg) {
   document.getElementById('loading').classList.add('visible');
 }
 function hideLoading() { document.getElementById('loading').classList.remove('visible'); }
+function updateLoadingMsg(msg) { document.getElementById('loading-msg').textContent = msg; }
 
 // ---- Helpers ----
+function hexToRgba(hex, alpha) {
+  const h = (hex || '#888888').replace('#', '');
+  const r = parseInt(h.slice(0,2), 16);
+  const g = parseInt(h.slice(2,4), 16);
+  const b = parseInt(h.slice(4,6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 function esc(s) {
   return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
@@ -947,7 +1060,7 @@ function getMockData() {
 }
 function getDefaultConfig() {
   return {
-    general: { days_back:14, body_chars_fetch:500, body_chars_to_api:300, max_emails_per_account:100 },
+    general: { days_back:14, body_chars_fetch:500, body_chars_to_api:300, max_emails_per_account:100, auto_analyze:true },
     accounts: [
       { name:'Gmail', host:'imap.gmail.com', port:993, user:'vas@gmail.com', enabled:true, keyring_key:'mailbrief_gmail' }
     ],
