@@ -10,9 +10,11 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
-# Potlačení known pywebview/WebView2 warningů při ukončení na Windows
-# (WinError 5 při mazání dočasné cache složky — benigní, aplikace se zavře správně)
-logging.getLogger("pywebview").setLevel(logging.ERROR)
+# Potlačení known pywebview/WebView2 chyb na Windows:
+# - rekurzivní serializace .NET objektů (AccessibilityObject, Font.Style.Bold...)
+# - přístup k WebView2 COM objektům mimo UI thread při inicializaci
+# Všechny jsou benigní — aplikace funguje správně.
+logging.getLogger("pywebview").setLevel(logging.CRITICAL)
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,6 @@ def main():
         min_size=(800, 500),
         background_color="#0f1117",
     )
-
     logger.info("Spouštím Mailbrief")
     webview.start(debug=False)
 

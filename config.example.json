@@ -3,7 +3,8 @@
     "days_back": 14,
     "snippet_chars": 500,
     "body_chars_to_api": 300,
-    "max_emails_per_account": 100
+    "max_emails_per_account": 100,
+    "auto_analyze": true
   },
   "accounts": [
     {
@@ -12,7 +13,8 @@
       "port": 993,
       "user": "vas@gmail.com",
       "enabled": true,
-      "keyring_key": "mailbrief_gmail"
+      "keyring_key": "mailbrief_gmail",
+      "color": "#545e6d"
     },
     {
       "name": "Seznam",
@@ -20,7 +22,8 @@
       "port": 993,
       "user": "vas@seznam.cz",
       "enabled": true,
-      "keyring_key": "mailbrief_seznam"
+      "keyring_key": "mailbrief_seznam",
+      "color": "#466d96"
     }
   ],
   "api": {
